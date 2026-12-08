@@ -1,0 +1,53 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+    compatible = "brcm,bcm2712";
+
+    fragment@0 {
+        target = <&rp1_gpio>;
+        __overlay__ {
+            guardianstar_mic_pins: guardianstar-mic-pins {
+                function = "i2s0";
+                pins = "gpio18", "gpio19", "gpio20";
+                bias-disable;
+            };
+        };
+    };
+
+    fragment@1 {
+        target = <&i2s_clk_producer>;
+        __overlay__ {
+            pinctrl-names = "default";
+            pinctrl-0 = <&guardianstar_mic_pins>;
+            status = "okay";
+        };
+    };
+
+    fragment@2 {
+        target-path = "/";
+        __overlay__ {
+            guardianstar_mic_codec: guardianstar-mic-codec {
+                compatible = "dmic-codec";
+                #sound-dai-cells = <0>;
+                num-channels = <2>;
+            };
+
+            guardianstar-mic {
+                compatible = "simple-audio-card";
+                simple-audio-card,name = "GuardianStarMic";
+                simple-audio-card,format = "i2s";
+                simple-audio-card,bitclock-master = <&guardianstar_mic_cpu>;
+                simple-audio-card,frame-master = <&guardianstar_mic_cpu>;
+
+                guardianstar_mic_cpu: simple-audio-card,cpu {
+                    sound-dai = <&i2s_clk_producer>;
+                };
+
+                simple-audio-card,codec {
+                    sound-dai = <&guardianstar_mic_codec>;
+                };
+            };
+        };
+    };
+};

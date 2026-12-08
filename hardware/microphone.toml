@@ -1,0 +1,5 @@
+[mic]
+# Use the card ID shown by arecord -l. Avoid the numeric card index.
+alsa_device = "hw:CARD=GuardianStarMic,DEV=0"
+# INMP441 L/R low selects left. High selects right.
+channel = "left"
