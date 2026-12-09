@@ -1,0 +1,13 @@
+[speech]
+vad_mode = 2
+wait_seconds = 8
+max_utterance_seconds = 15
+
+[deepseek]
+model = "deepseek-flash"
+timeout_seconds = 35
+minimum_score = 0.85
+
+[rabbitmq]
+url = "amqp://127.0.0.1:5672/%2F"
+exchange = "guardianstar.intents"

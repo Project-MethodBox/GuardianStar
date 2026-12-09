@@ -1,0 +1,34 @@
+# Each top-level key is an intent ID. The broker uses it as the routing key.
+
+[NAV_HOME]
+description = "开始导航回预设的家。用户应明确表达要回家，例如带我回家。"
+queue = "guardianstar.app.navigation"
+
+[NAV_DESTINATION]
+description = "步行或公交导航到明确的地点。询问某公交何时到站属于 BUS_QUERY。"
+queue = "guardianstar.app.navigation"
+slots.destination = { description = "用户说出的目的地名称", required = true, question = "您想去哪里？" }
+
+[BUS_QUERY]
+description = "查询一条公交线路的到站时间或剩余站数。站名和方向没有说出时，由公交应用结合上下文处理。"
+queue = "guardianstar.app.bus"
+slots.line_name = { description = "公交线路名称或编号", required = true, question = "您想查几路公交？" }
+slots.station_name = { description = "上车站名称，仅在用户说出时提供" }
+slots.direction = { description = "公交开往的方向或终点，仅在用户说出时提供" }
+
+[MSG_CONTACT]
+description = "给指定联系人发送一条消息。原样提取用户要转述的内容。"
+queue = "guardianstar.app.contacts"
+slots.target_name = { description = "联系人称呼或姓名", required = true, question = "您要把消息发给谁？" }
+slots.content = { description = "要发送的消息正文", required = true, question = "您想发什么消息？" }
+slots.msg_type = { description = "消息类型，用户明确要求发文字时为 text，默认 voice", values = ["voice", "text"], default = "voice" }
+
+[CALL_CONTACT]
+description = "给指定联系人发起语音或视频通话。"
+queue = "guardianstar.app.contacts"
+slots.target_name = { description = "联系人称呼或姓名", required = true, question = "您想给谁打电话？" }
+slots.call_type = { description = "音频或视频通话，默认 audio", values = ["audio", "video"], default = "audio" }
+
+[COMPANION_CHAT]
+description = "闲聊、倾诉、聊往事或分享感受。与陪聊无关的指令仍按未支持处理。"
+queue = "guardianstar.app.companion"
