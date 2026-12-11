@@ -1,0 +1,46 @@
+[edge]
+device_id = "guardian-01"
+listen_host = "127.0.0.1"
+listen_port = 8090
+state_dir = "state"
+amqp_url = "amqp://127.0.0.1:5672/%2F"
+cloud_url = ""
+cloud_sync_seconds = 3
+
+[gps]
+serial_device = ""
+baud_rate = 9600
+report_seconds = 10
+fix_max_age_seconds = 30
+
+[transit]
+endpoint = ""
+gtfs_static_zip = ""
+gtfs_realtime_url = ""
+gtfs_max_age_seconds = 90
+
+[audio]
+output = "cam"
+voxcpm_endpoint = ""
+vox_voice = "default"
+alsa_output = "default"
+offline_voice = "cmn"
+vosk_model_dir = ""
+wake_phrase = "守护星"
+
+[heart_rate]
+address = ""
+sync_seconds = 300
+# Optional sustained thresholds are set only by the deployment operator.
+# low_bpm = ...
+# high_bpm = ...
+
+[cam_uart]
+# Set to the verified Pi UART0 device when using the pictured UART link.
+serial_device = ""
+baud_rate = 115200
+
+[compass]
+enabled = false
+bus = 1
+address = 0x0d

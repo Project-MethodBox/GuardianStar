@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+bin/
+obj/
+/hardware/guardian/local.toml
+/hardware/guardian/state/
+/software/GuardianStar.Cloud/state/
+/hardware/guardian/cam.local.toml
+/cam-state/

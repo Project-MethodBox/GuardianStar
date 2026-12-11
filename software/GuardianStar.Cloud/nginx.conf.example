@@ -1,0 +1,23 @@
+map $http_upgrade $guardian_connection {
+    default upgrade;
+    '' close;
+}
+
+server {
+    listen 443 ssl;
+    server_name guardian.example.org;
+    ssl_certificate /etc/nginx/tls/guardian-fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/guardian-privkey.pem;
+    client_max_body_size 12m;
+
+    location / {
+        proxy_pass http://127.0.0.1:5080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $guardian_connection;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+}

@@ -1,0 +1,22 @@
+edge_url = "http://PI_USB_LINK_IP:8090"
+cam_token = ""
+sos_key_code = 352
+use_builtin_mic = true
+show_heart_rate = false
+own_camera = false
+scene_updates = false
+shared_snapshot = "/var/run/guardianstar/snapshot.jpg"
+offline_sos_wav = ""
+state_dir = "cam-state"
+mic_rms_gate = 350
+obstacle_local_port = 8091
+
+[gps]
+# Verify which device node exposes U0 on the installed firmware.
+serial_device = ""
+baud_rate = 9600
+
+[bridge_uart]
+# Set to the verified CAM2 U2 device.
+serial_device = ""
+baud_rate = 115200

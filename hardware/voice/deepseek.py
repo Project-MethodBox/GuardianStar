@@ -57,7 +57,7 @@ class DeepSeek:
             raise DeepSeekError("DeepSeek 转写结果缺少 text 字段")
         return text.strip()
 
-    def classify(self, system_prompt: str, user_input: dict) -> dict:
+    def classify(self, system_prompt: str, user_input: dict, *, max_tokens=400) -> dict:
         body = json.dumps({
             "model": self._model,
             "messages": [
@@ -67,7 +67,7 @@ class DeepSeek:
             "thinking": {"type": "disabled"},
             "temperature": 0,
             "response_format": {"type": "json_object"},
-            "max_tokens": 400,
+            "max_tokens": max_tokens,
         }, ensure_ascii=False).encode()
         result = self._post("/chat/completions", body, "application/json")
         try:

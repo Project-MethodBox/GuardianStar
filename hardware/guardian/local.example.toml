@@ -1,0 +1,5 @@
+device_token = ""
+cam_token = ""
+transit_token = ""
+voxcpm_token = ""
+# amqp_url = "amqp://127.0.0.1:5672/%2F"
