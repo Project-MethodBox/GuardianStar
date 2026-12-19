@@ -73,3 +73,18 @@ class VoiceNavigationTests(unittest.TestCase):
         self.session.stop_flag.set()
         self.session._find_and_post("", "去中心医院")
         self.assertEqual(self.ui._voice_q, [])
+
+    def test_walk_step_tts_uses_steps_and_destination(self):
+        ui = self.ui
+        ui._nav_steps = [{"kind": "walk", "action": "左转", "distance": "56"}]
+        ui._step_idx = 0
+        ui._spoken_key = None
+        ui._arrived = False
+        ui.selected_place = {"name": "中心医院"}
+        ui._target_bearing = None
+        ui._heading = None
+        ui._speak_step()
+        self.assertEqual(
+            ui._speak.call_args.args[0],
+            "向左转，约 80 步，前往中心医院",
+        )

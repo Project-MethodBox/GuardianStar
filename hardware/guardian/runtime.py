@@ -20,6 +20,7 @@ from ..voice.intent_router import IntentRouter, RoutingError, load_applications
 from .audio import OfflineKeywords, Speaker
 from .bus import Bus
 from .common import coordinates, now_ms, request
+from .elderly_navigation import format_context_summary
 from .gtfs import Gtfs
 from .integration import navigation_context, validate_call
 from .memory import EXTRACT, Graph, normalized
@@ -103,6 +104,7 @@ class Runtime:
                                     self.store.get("profile_version", 0))
         compass = self.last_compass
         result["compass"] = compass if compass and now_ms() - compass["timestamp_ms"] <= 3000 else None
+        result["elderly"] = format_context_summary(result)
         return result
 
     def position(self, sample):

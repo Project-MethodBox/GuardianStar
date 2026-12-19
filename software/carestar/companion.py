@@ -10,7 +10,12 @@ DEMO_DIR = Path(__file__).resolve().parent / "run" / "luna-demo-v1"
 
 def open_graph(directory):
     # Reuse the installed GuardianStar modules without starting board_main.
-    if Path("/root/guardianstar-merged/hardware/guardian/memory.py").is_file():
+    hardware_path = Path("/root/guardianstar-merged/hardware/guardian/memory.py")
+    try:
+        hardware_available = hardware_path.is_file()
+    except OSError:
+        hardware_available = False
+    if hardware_available:
         sys.path.append("/root/guardianstar-merged")
     from hardware.guardian.memory import Graph
     from hardware.guardian.storage import Store

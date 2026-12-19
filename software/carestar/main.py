@@ -53,9 +53,11 @@ import maix_lvgl as lv
 if __package__:
     from . import erd_protocol as erd
     from .companion import companion
+    from .elderly_navigation import destination_prompt, format_distance_meters, format_walk_message, place_name
 else:
     import erd_protocol as erd
     from companion import companion
+    from elderly_navigation import destination_prompt, format_distance_meters, format_walk_message, place_name
 
 
 LOCAL_ASR = "/root/models/sensevoice-maixcam2/model.mud"
@@ -2464,7 +2466,11 @@ class CareStarUI:
             return
         self._spoken_key = key
         if self._arrived:
-            self._speak("已到达目的地")
+            arrived = "已到达目的地"
+            landmark = destination_prompt(self.selected_place)
+            if landmark:
+                arrived += "，" + landmark
+            self._speak(arrived)
             return
         if st is None:
             return
@@ -2481,19 +2487,15 @@ class CareStarUI:
                 parts.append("到%s站下车" % st.get("to"))
             self._speak("，".join(parts))
         else:
-            act = st.get("action") or ""
-            if act in ("左转", "右转"):
-                msg = "请%s" % act
-            elif "掉头" in act:
-                msg = "请掉头"
-            else:
-                msg = "请直行"
-            try:
-                d = float(st.get("distance") or "")
-                msg += "，步行约%d米" % int(round(d))
-            except Exception:
-                pass
-            self._speak(msg)
+            message = format_walk_message(
+                target_bearing=self._target_bearing,
+                heading=self._heading,
+                action=st.get("action"),
+                distance_m=st.get("distance"),
+                destination=self.selected_place,
+                include_destination=self._step_idx == len(self._nav_steps) - 1,
+            )
+            self._speak(message["spoken_text"])
 
     # ---- 乘车页（地铁/公交）：关闭摄像头，屏幕中间显示主题色/线路/方向/目的站 ----
     def _clear_transit_page(self):
@@ -2871,6 +2873,9 @@ class CareStarUI:
             return
         self._nav_steps = steps
         self._step_idx = 0
+        destination_name = place_name(place)
+        if steps and destination_name:
+            self._speak("正在前往" + destination_name)
         self._nav_distance = total if (total and total > 0) else dist
         tb = bearing
         for st in steps:
@@ -3083,11 +3088,10 @@ class CareStarUI:
         if self._arrived:
             dtxt = "您已到达目的地附近"
         elif self._nav_distance is not None:
-            d = self._nav_distance
-            if d >= 1000:
-                dtxt = "距离约 %.1f 公里" % (d / 1000.0)
-            else:
-                dtxt = "距离约 %d 米" % int(round(d))
+            dtxt = format_distance_meters(self._nav_distance)
+            landmark = destination_prompt(self.selected_place)
+            if landmark:
+                dtxt += " · " + landmark
             act = self._step_action or ""
             if act in ("左转", "右转", "掉头", "左转调头", "右转调头"):
                 dtxt += " · 前方" + act

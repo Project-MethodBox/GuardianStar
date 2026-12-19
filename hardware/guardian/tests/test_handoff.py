@@ -29,7 +29,7 @@ class HandoffIntegration(unittest.TestCase):
         self.runtime.store.set("profile", {
             "home_address": "演示小区",
             "contacts": [{"name": "private"}],
-            "guides": [{"id": "home", "audio_base64": "private"}],
+            "guides": [{"id": "home", "name": "楼栋指引", "audio_base64": "private"}],
         })
         self.runtime.store.set("profile_version", 7)
         with EdgeServer(self.runtime) as server:
@@ -47,7 +47,8 @@ class HandoffIntegration(unittest.TestCase):
                 now = get()
                 self.assertEqual(now["position"]["heading_source"], "gnss_course")
                 self.assertEqual(now["home"]["address"], "演示小区")
-                self.assertEqual(now["guides"], [{"id": "home"}])
+                self.assertEqual(now["guides"], [{"id": "home", "name": "楼栋指引"}])
+                self.assertEqual(now["elderly"]["landmark_text"], "前方经过楼栋指引")
                 self.assertEqual(now["profile_version"], 7)
                 self.assertNotIn("contacts", now)
             finally:
