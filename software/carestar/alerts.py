@@ -233,20 +233,8 @@ class Alerts:
                 print("告警状态处理失败", type(exc).__name__, flush=True)
             self.stop.wait(0.2)
 
-    def _motion(self):
-        while not self.stop.is_set():
-            try:
-                from maix.ext_dev import imu
-                sensor = imu.IMU("default", mode=imu.Mode.DUAL, acc_scale=imu.AccScale.ACC_SCALE_8G)
-                while not self.stop.is_set():
-                    self.sample(sensor.read(), time.monotonic())
-                    self.stop.wait(0.02)
-            except Exception as exc:
-                print("跌倒传感器不可用，稍后重试", type(exc).__name__, flush=True)
-                self.stop.wait(10)
-
     def start(self):
-        for target in (self._monitor, self._upload, self._motion, self._location):
+        for target in (self._monitor, self._upload, self._location):
             threading.Thread(target=target, daemon=True).start()
 
     def close(self):

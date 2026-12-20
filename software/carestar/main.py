@@ -66,10 +66,14 @@ except Exception:
 
 import maix_lvgl as lv
 
+NAV_DEMO = not HAS_MAIX or os.environ.get("CARESTAR_NAV_DEMO") == "1"
+
 if __package__:
+    from . import heading as bearings
     from . import erd_protocol as erd
     from .companion import companion
 else:
+    import heading as bearings
     import erd_protocol as erd
     from companion import companion
 
@@ -798,11 +802,6 @@ QINGDAO_TEXTILE_VALLEY = (36.145627, 120.377233)   # (lat, lng)
 SEARCH_CITY = "青岛"
 
 
-def _current_latlon():
-    """未定位时的默认当前位置：锁定在青岛市纺织谷"""
-    return QINGDAO_TEXTILE_VALLEY
-
-
 # ---------------------------------------------------------------------------
 # GPS（UART2：B0/B1 -> /dev/ttyS2，9600 波特，NMEA 0183）
 # ---------------------------------------------------------------------------
@@ -815,6 +814,9 @@ class GPS(threading.Thread):
         self.sats = 0
         self.speed_kmh = 0.0
         self.course = None
+        self._previous_course = self.motion = None
+        self._rmc_epoch = None
+        self.fusion = bearings.Fusion()
         self.updated = 0.0
         self._stop = False
 
@@ -860,7 +862,11 @@ class GPS(threading.Thread):
                 return None
             deg = float(v[:dot - 2])
             minutes = float(v[dot - 2:])
+            if not 0 <= minutes < 60 or hemi not in ("N", "S", "W", "E"):
+                return None
             val = deg + minutes / 60.0
+            if not 0 <= val <= (90 if hemi in ("N", "S") else 180):
+                return None
             if hemi in ("S", "W"):
                 val = -val
             return val
@@ -870,41 +876,56 @@ class GPS(threading.Thread):
     def _parse(self, s):
         if not s.startswith("$"):
             return
-        body = s[1:].split("*")[0]
+        body, sep, checksum = s[1:].partition("*")
+        if sep:
+            value = 0
+            for ch in body:
+                value ^= ord(ch)
+            if checksum.upper() != "%02X" % value:
+                return
         f = body.split(",")
         if not f or len(f[0]) < 5:
             return
         t = f[0][2:]
-        if t == "RMC" and len(f) >= 10:
-            if f[2] == "A":
-                lat = self._dm(f[3], f[4])
-                lon = self._dm(f[5], f[6])
-                if lat is not None and lon is not None:
-                    self.lat, self.lon = lat, lon
-                    self.valid = True
-                    self.updated = _time.time()
-                    try:
-                        self.speed_kmh = float(f[7]) * 1.852 if f[7] else 0.0
-                    except Exception:
-                        pass
-                    try:
-                        self.course = float(f[8]) if f[8] else None
-                    except Exception:
-                        pass
-            else:
+        if t == "RMC":
+            lat = self._dm(f[3], f[4]) if len(f) >= 10 else None
+            lon = self._dm(f[5], f[6]) if len(f) >= 10 else None
+            if lat is None or lon is None or f[2] != "A":
                 self.valid = False
+                self._previous_course = self.motion = self.course = None
+                self.speed_kmh = 0.0
+                return
+            epoch = (f[9], f[1])
+            if f[1] and epoch == self._rmc_epoch:
+                return
+            self._rmc_epoch = epoch
+            self.lat, self.lon = lat, lon
+            self.updated = _time.time()
+            self.valid = True
+            try:
+                self.speed_kmh = float(f[7]) * 1.852
+                self.course = float(f[8])
+            except ValueError:
+                self.speed_kmh, self.course = 0.0, None
+            self._previous_course, self.motion = bearings.course(
+                self._previous_course, self.speed_kmh, self.course, _time.monotonic())
+            if self.motion is not None:
+                self.fusion.correct(*self.motion)
         elif t == "GGA" and len(f) >= 8:
             try:
                 self.sats = int(f[7]) if f[7] else 0
             except Exception:
                 pass
-            if f[6] in ("1", "2", "4", "5", "6") and f[2] and f[4]:
-                lat = self._dm(f[2], f[3])
-                lon = self._dm(f[4], f[5])
-                if lat is not None and lon is not None:
-                    self.lat, self.lon = lat, lon
-                    self.valid = True
-                    self.updated = _time.time()
+            if f[6] not in ("1", "2", "4", "5") or not f[2] or not f[4]:
+                self.valid = False
+                self._previous_course = self.motion = None
+                return
+            lat = self._dm(f[2], f[3])
+            lon = self._dm(f[4], f[5])
+            if lat is not None and lon is not None:
+                self.lat, self.lon = lat, lon
+                self.valid = True
+                self.updated = _time.time()
 
 
 ALERTS = None
@@ -1284,7 +1305,6 @@ def _split_transit_line(line):
 NAV_STRIP_X, NAV_STRIP_Y = 40, 400
 NAV_STRIP_W, NAV_STRIP_H = 560, 66
 NAV_PX_PER_DEG = 4.0       # 指南针刻度：每度 4 像素（可见约 ±70°）
-NAV_CAM_FOV = 70.0         # 摄像头水平视场角，用于光流估算转向角度
 NAV_ALIGN_DEG = 5.0        # 朝向与目标方向误差 ±5° 内视为对齐
 NAV_SWIPE_DEG_PER_PX = 0.45  # 无指南针时：屏幕左右滑动 1 像素对应的朝向变化（度）
 
@@ -2366,10 +2386,9 @@ class CareStarUI:
         self._nav_cam_fail = False
         self._nav_cam_buf = None
         self._nav_cam_canvas = None
-        self._prev_gray = None
         self._target_bearing = None
         self._nav_distance = None
-        self._heading = 0.0
+        self._heading = 0.0 if NAV_DEMO else None
         self._nav_ticks = []
         self._nav_labels = []
         self._nav_target_line = None
@@ -3524,7 +3543,6 @@ class CareStarUI:
         if self._nav_busy:
             self._nav_busy = False
             _clear_busy()
-        self._prev_gray = None
 
     def _stop_obstacle_detector(self):
         if self._obs_det is not None:
@@ -3599,7 +3617,7 @@ class CareStarUI:
         self._target_bearing = None
         self._nav_distance = None
         self._nav_cam_fail = False
-        self._heading = 0.0
+        self._heading = 0.0 if NAV_DEMO else None
         self._dest = None
         self._nav_steps = []
         self._step_idx = 0
@@ -3682,9 +3700,9 @@ class CareStarUI:
     def _arrival_side(self):
         """目的地相对当前朝向的位置：左侧 / 右侧"""
         g = GPS_DEV
-        if g is not None and g.valid and g.lat is not None and g.lon is not None:
+        if not NAV_DEMO and bearings.fresh(g):
             cur_lat, cur_lon = g.lat, g.lon
-        elif self._sim_lat is not None:
+        elif NAV_DEMO and self._sim_lat is not None:
             cur_lat, cur_lon = self._sim_lat, self._sim_lon
         else:
             cur_lat = cur_lon = None
@@ -3698,6 +3716,8 @@ class CareStarUI:
         return "前方"
 
     def _arrival_message(self):
+        if not NAV_DEMO:
+            return "已到达目的地附近"
         return "已到达目的地，目的地在您%s" % self._arrival_side()
 
     def _on_arrived(self):
@@ -3707,7 +3727,7 @@ class CareStarUI:
         _dbg("arrived:", self._arrival_message())
         if self._auto_exit_at is None:
             self._auto_exit_at = _time.time() + 6.0
-        if first and ALERTS is not None:
+        if first and not NAV_DEMO and ALERTS is not None:
             try:
                 ALERTS.milestone("SAFE_ARRIVAL", "已到达：%s" % (getattr(self, "_dest_name", "") or "目的地"))
             except Exception:
@@ -3720,6 +3740,10 @@ class CareStarUI:
 
     def _speak_step(self):
         st = self._cur_step()
+        if not NAV_DEMO and not self._arrived and st and st.get("kind") != "bus":
+            motion, _ = bearings.resolve(GPS_DEV)
+            if motion is None or self._target_bearing is None:
+                return
         key = (self._step_idx, self._arrived, (st or {}).get("line"), (st or {}).get("from"))
         if key == self._spoken_key:
             return
@@ -3743,7 +3767,10 @@ class CareStarUI:
             self._speak("，".join(parts))
         else:
             act = st.get("action") or ""
-            if act in ("左转", "右转"):
+            if not NAV_DEMO:
+                delta = (self._target_bearing - motion + 180) % 360 - 180
+                msg = bearings.turn(delta, NAV_ALIGN_DEG)[1]
+            elif act in ("左转", "右转"):
                 msg = "请%s" % act
             elif "掉头" in act:
                 msg = "请掉头"
@@ -4135,7 +4162,7 @@ class CareStarUI:
         except Exception:
             self._dest = None
         self._dest_name = place.get("name") or ""
-        if ALERTS is not None:
+        if not NAV_DEMO and ALERTS is not None:
             try:
                 ALERTS.milestone("DEPARTURE", "开始导航：%s" % self._dest_name)
             except Exception:
@@ -4153,24 +4180,27 @@ class CareStarUI:
             lat = float(loc[1])
         except Exception:
             return
-        # 当前位置：优先真实 GPS；无定位则锁定在青岛市纺织谷
-        g = GPS_DEV
-        if g is not None and g.valid and g.lat is not None and g.lon is not None:
-            cur_lat, cur_lon = g.lat, g.lon
-        else:
+        if NAV_DEMO:
             cur_lat, cur_lon = QINGDAO_TEXTILE_VALLEY
+        else:
+            while not bearings.fresh(GPS_DEV):
+                if self.mode != "nav" or self.selected_place is not place:
+                    return
+                _time.sleep(0.25)
+            cur_lat, cur_lon = GPS_DEV.lat, GPS_DEV.lon
         try:
             dist = _distance_m(cur_lat, cur_lon, lat, lng)
             bearing = _bearing_deg(cur_lat, cur_lon, lat, lng)
         except Exception:
             return
-        self._sim_lat, self._sim_lon = cur_lat, cur_lon
+        if NAV_DEMO:
+            self._sim_lat, self._sim_lon = cur_lat, cur_lon
         # 路线：公共交通（公交/地铁）+ 步行；无公交方案时退回步行路线
         city = place.get("cityname") or place.get("city") or SEARCH_CITY
         total, steps = amap_transit_plan(cur_lon, cur_lat, lng, lat, city)
         if not steps:
             total, steps = amap_walking_steps(cur_lon, cur_lat, lng, lat)
-        if self.mode != "nav":
+        if self.mode != "nav" or self.selected_place is not place:
             return
         self._nav_steps = steps
         self._step_idx = 0
@@ -4185,8 +4215,8 @@ class CareStarUI:
         self._step_action = first.get("action", "") if (first and first.get("kind") == "walk") else ""
         self._arrived = False
         self._auto_exit_at = None
-        # 初始朝向：目标方向偏右 40°，需向右转才能与目标方向对齐
-        self._heading = (tb - 40.0) % 360.0
+        if NAV_DEMO:
+            self._heading = (tb - 40.0) % 360.0
         self._spoken_key = None
         try:
             self._speak_step()
@@ -4200,11 +4230,13 @@ class CareStarUI:
         if self._arrived:
             return
         g = GPS_DEV
-        if g is not None and g.valid and g.lat is not None and g.lon is not None:
+        if not NAV_DEMO and bearings.fresh(g):
             cur_lat, cur_lon = g.lat, g.lon
-        elif self._sim_lat is not None:
+        elif NAV_DEMO and self._sim_lat is not None:
             cur_lat, cur_lon = self._sim_lat, self._sim_lon
         else:
+            return
+        if self._target_bearing is None:
             return
         dlat, dlng = self._dest
         dist = _distance_m(cur_lat, cur_lon, dlat, dlng)
@@ -4253,6 +4285,9 @@ class CareStarUI:
         if self.mode == "bus":
             # 公交站台页：长按表示「继续导航」，回到当前路段
             self._resume_nav()
+            return
+        if not NAV_DEMO:
+            self._go_home()
             return
         if not steps:
             return
@@ -4313,6 +4348,22 @@ class CareStarUI:
             return
         if self._transit_page is not None:
             self._clear_transit_page()
+        if not NAV_DEMO:
+            self._heading, status = bearings.resolve(GPS_DEV)
+            if self._heading is None or self._target_bearing is None:
+                for tick in self._nav_ticks + [self._nav_target_line, self._nav_center_tick, self._nav_icon_canvas]:
+                    tick.add_flag(lv.OBJ_FLAG.HIDDEN)
+                for label in self._nav_labels:
+                    label.set_visible(False)
+                if self._arrived:
+                    status = "到达附近"
+                elif self._target_bearing is None and status != "等待定位":
+                    status = "规划路线中"
+                self._nav_dir_text.set_text(status)
+                self._nav_dist_text.set_text("等待稳定行进方向" if status == "方向未知" else " ")
+                return
+            self._nav_center_tick.remove_flag(lv.OBJ_FLAG.HIDDEN)
+            self._nav_icon_canvas.remove_flag(lv.OBJ_FLAG.HIDDEN)
         heading = self._heading
         # 刻度：每 15° 一个，30° 整数倍朝上、其余朝下（上下交替），只在刻度条边界内绘制
         base = int(round(heading / 15.0)) * 15
@@ -4376,21 +4427,13 @@ class CareStarUI:
         # 左上角：向哪边走
         if self._arrived:
             key, txt = "up", "已到达目的地"
-        elif aligned:
-            key, txt = "up", "直行"
-        elif abs(delta) > 135:
-            key, txt = "uturn", "请掉头"
-        elif delta > 0:
-            key = "right"
-            txt = "向右转" if delta > 45 else "稍向右转"
         else:
-            key = "left"
-            txt = "向左转" if delta < -45 else "稍向左转"
+            key, txt = bearings.turn(delta, NAV_ALIGN_DEG)
         self._set_nav_icon(key)
         if self._nav_dir_text.get_text() != txt:
             self._nav_dir_text.set_text(txt)
         if self._arrived:
-            dtxt = "目的地在您%s" % self._arrival_side()
+            dtxt = "目的地在您%s" % self._arrival_side() if NAV_DEMO else "目的地附近"
         elif self._nav_distance is not None:
             d = self._nav_distance
             if d >= 1000:
@@ -4398,43 +4441,14 @@ class CareStarUI:
             else:
                 dtxt = "距离约 %d 米" % int(round(d))
             act = self._step_action or ""
-            if act in ("左转", "右转", "掉头", "左转调头", "右转调头"):
+            if NAV_DEMO and act in ("左转", "右转", "掉头", "左转调头", "右转调头"):
                 dtxt += " · 前方" + act
         else:
             dtxt = ""
+        if not self._arrived:
+            dtxt = ("演示 · " if NAV_DEMO else status + " · ") + dtxt
         if self._nav_dist_text is not None and dtxt and self._nav_dist_text.get_text() != dtxt:
             self._nav_dist_text.set_text(dtxt)
-
-    @staticmethod
-    def _estimate_shift(prev, cur, max_shift=14):
-        """帧间水平位移估计（下采样灰度图，返回像素位移；0 表示无有效结果）"""
-        import numpy as np
-        h, w = cur.shape
-        best_s = 0
-        best_d = None
-        second = None
-        for s in range(-max_shift, max_shift + 1):
-            if s > 0:
-                a = cur[:, :w - s]
-                b = prev[:, s:]
-            elif s < 0:
-                a = cur[:, -s:]
-                b = prev[:, :w + s]
-            else:
-                a = cur
-                b = prev
-            d = float(np.abs(a - b).mean())
-            if best_d is None or d < best_d:
-                second = best_d
-                best_d = d
-                best_s = s
-            elif second is None or d < second:
-                second = d
-        if best_d is None or best_d > 16.0:
-            return 0.0
-        if second is not None and best_d > second * 0.97:
-            return 0.0
-        return float(best_s)
 
     def _poll_touch(self):
         """触摸状态轮询（板端，状态来自 TouchProxy，由 LVGL 输入驱动统一采样）：
@@ -4465,7 +4479,7 @@ class CareStarUI:
                     self._touch_dragging = True
                     # 发生滑动：取消长按判定，避免滑动调朝向时误跳过路段
                     self._press_start = None
-                if self._touch_dragging and self.mode == "nav":
+                if NAV_DEMO and self._touch_dragging and self.mode == "nav":
                     dx = x - self._touch_last_x
                     if dx:
                         st = self._cur_step()
@@ -4543,7 +4557,7 @@ class CareStarUI:
             self._stairs_busy = False
 
     def nav_step(self):
-        """设备端导航循环：摄像头实时画面 + 光流估算转向 + 指南针 UI + 触摸（滑动调朝向/长按跳过）"""
+        """设备端导航循环：摄像头实时画面 + GNSS/IMU 朝向 + 指南针 UI + 触摸（滑动调朝向/长按跳过）"""
         if self._nav_page is None:
             return
         self._poll_touch()
@@ -4560,10 +4574,7 @@ class CareStarUI:
             self._update_nav_ui()
             lv.timer_handler()
             return
-        if self._cam is None:
-            if self._nav_cam_fail:
-                lv.timer_handler()
-                return
+        if self._cam is None and not self._nav_cam_fail:
             try:
                 from maix import camera
                 self._cam = camera.Camera(W, H)
@@ -4572,10 +4583,8 @@ class CareStarUI:
                     self._nav_busy = True
             except Exception:
                 self._nav_cam_fail = True
-                lv.timer_handler()
-                return
         try:
-            im = self._cam.read()
+            im = self._cam.read() if self._cam is not None else None
         except Exception:
             im = None
         frame_rgb = None
@@ -4591,13 +4600,6 @@ class CareStarUI:
                 v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
                 self._nav_cam_buf[:] = v.astype("<u2").tobytes()
                 self._nav_cam_canvas.invalidate()
-                # 下采样 128x96 灰度，估计帧间水平位移（设备右转 -> 画面内容左移 -> 位移为正）
-                gray = rgb.reshape(96, 5, 128, 5, 3).mean(axis=(1, 3)).astype(np.float32)
-                if self._prev_gray is not None and self._target_bearing is not None:
-                    shift = self._estimate_shift(self._prev_gray, gray)
-                    if shift:
-                        self._heading = (self._heading + shift * (NAV_CAM_FOV / 128.0)) % 360.0
-                self._prev_gray = gray
             except Exception:
                 pass
         now = _time.time()
@@ -4620,7 +4622,7 @@ class CareStarUI:
             self._update_nav_progress()
             # 到达公交站台检测：GPS 位置 40 米内有公交站 -> 切到公交信息页
             g = GPS_DEV
-            if (not self._arrived and not self._bus_checking and g is not None and g.valid
+            if (not self._arrived and not self._bus_checking and not NAV_DEMO and bearings.fresh(g)
                     and g.lat is not None and now - self._last_bus_check > 4.0):
                 self._last_bus_check = now
                 self._bus_checking = True
@@ -4977,6 +4979,7 @@ def main():
     if HAS_MAIX and proxy is not None:
         ui._ts = proxy
     global GPS_DEV, TTS_DEV, ULTRASONIC_DEV, ALERTS
+    imu_stop = threading.Event()
     if HAS_MAIX:
         try:
             GPS_DEV = GPS()
@@ -5000,6 +5003,9 @@ def main():
                 print("设备告警未启动", type(exc).__name__, flush=True)
         else:
             print("未配置 run/alerts.json，设备告警未启用", flush=True)
+        fusion = GPS_DEV.fusion if GPS_DEV is not None and not NAV_DEMO else None
+        if fusion is not None or ALERTS is not None:
+            threading.Thread(target=bearings.run_imu, args=(imu_stop, fusion, ALERTS), daemon=True).start()
         try:
             ULTRASONIC_DEV = Ultrasonic(ui._post_voice)   # A30/A31 超声波避障
             ULTRASONIC_DEV.start()
@@ -5045,6 +5051,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        imu_stop.set()
         ui.cleanup()
         lv.deinit()
         if HAS_MAIX:
