@@ -2,5 +2,7 @@
   "cloud_url": "https://guardian.example.org",
   "device_id": "guardian-01",
   "device_token": "",
-  "sos_key_code": 352
+  "sos_gpio": "B2",
+  "sos_active_level": 0,
+  "sos_hold_seconds": 2
 }

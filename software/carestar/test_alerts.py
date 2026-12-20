@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import sys
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -91,6 +92,47 @@ class AlertTests(unittest.TestCase):
         self.assertIn("alert", [event["kind"] for event in pending])
         alert = next(event for event in pending if event["kind"] == "alert")
         self.assertEqual(alert["data"]["sensor_type"], "GEOFENCE_EXIT")
+
+    def test_sos_gpio_long_press(self):
+        state = {"value": 1}
+        class FakeGPIO:
+            def __init__(self, pin, mode, pull):
+                state["pin"] = pin
+                state["pull"] = pull
+            def value(self):
+                return state["value"]
+        class FakePinmap:
+            @staticmethod
+            def get_pin_functions(pin):
+                return ["GPIOB2", "PWM4"] if pin == "B2" else []
+            @staticmethod
+            def set_pin_function(pin, func):
+                state["func"] = (pin, func)
+        fake_gpio = SimpleNamespace(GPIO=FakeGPIO, Mode=SimpleNamespace(IN=1),
+                                    Pull=SimpleNamespace(PULL_UP=2, PULL_DOWN=3))
+        fake = SimpleNamespace(gpio=fake_gpio, pinmap=FakePinmap)
+        captured = []
+        self.board.safety = SimpleNamespace(event=captured.append, location=lambda: None, tick=lambda: None)
+        self.board.sos_hold = 0.05
+        with patch.dict(sys.modules, {"maix": fake, "maix.gpio": fake_gpio, "maix.pinmap": FakePinmap}):
+            worker = threading.Thread(target=self.board._monitor, daemon=True)
+            worker.start()
+            try:
+                time.sleep(0.15)
+                self.assertEqual(state["func"], ("B2", "GPIOB2"))
+                self.assertEqual(state["pin"], "GPIOB2")
+                self.assertEqual(state["pull"], 2)
+                self.assertFalse(captured)
+                state["value"] = 0
+                deadline = time.time() + 1.5
+                while time.time() < deadline and not captured:
+                    time.sleep(0.02)
+            finally:
+                self.board.close()
+                worker.join(timeout=1)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0]["sensor_type"], "PHYSICAL_SOS")
+        self.assertGreaterEqual(captured[0]["metrics"]["held_ms"], 50)
 
     def test_pairing_code(self):
         code = "a1" * 24

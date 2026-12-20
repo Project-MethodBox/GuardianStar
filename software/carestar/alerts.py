@@ -43,7 +43,10 @@ class Alerts:
         prefix = base + "/v1/devices/" + quote(device, safe="")
         self.url = prefix + "/sync"
         self.pair_url = prefix + "/pairing"
-        self.key_code = config.get("sos_key_code", 352)
+        # SOS 外接按键：默认接 PW4/B2（GPIOB2），内部上拉，按下为低电平，长按 2 秒上报
+        self.sos_pin = str(config.get("sos_gpio") or "B2").strip()
+        self.sos_active = int(config.get("sos_active_level", 0)) & 1
+        self.sos_hold = float(config.get("sos_hold_seconds", 2.0))
         self.store = Store(directory / "alerts.sqlite3")
         self.stop = threading.Event()
         self.wake = threading.Event()
@@ -211,27 +214,44 @@ class Alerts:
                 print("定位上报失败", type(exc).__name__, flush=True)
             self.stop.wait(2.0)
 
+    def _sos_gpio(self):
+        """把 SOS 引脚复用为 GPIO 输入；按下电平为 sos_active 时触发"""
+        from maix import gpio, pinmap
+
+        func = next((f for f in pinmap.get_pin_functions(self.sos_pin) if f.startswith("GPIO")), None)
+        if func is None:
+            raise RuntimeError("引脚 %s 不支持 GPIO" % self.sos_pin)
+        pinmap.set_pin_function(self.sos_pin, func)
+        pull = gpio.Pull.PULL_UP if self.sos_active == 0 else gpio.Pull.PULL_DOWN
+        return gpio.GPIO(func, gpio.Mode.IN, pull)
+
     def _monitor(self):
-        pressed = threading.Event()
-        try:
-            from maix.peripheral import key
-
-            def press(code, state):
-                if int(code) == self.key_code and state == key.State.KEY_LONG_PRESSED:
-                    pressed.set()
-
-            button = key.Key(callback=press, long_press_time=2000)  # keep callback registered
-        except Exception as exc:
-            print("SOS 按键不可用", type(exc).__name__, flush=True)
+        # 不再注册 maix.peripheral.key，板载按键保持系统默认行为（退出应用等）
+        button = None
+        while not self.stop.is_set() and button is None:
+            try:
+                button = self._sos_gpio()
+            except Exception as exc:
+                print("SOS 按键不可用，稍后重试", type(exc).__name__, flush=True)
+                self.stop.wait(5)
+        held_since = None
+        fired = False
         while not self.stop.is_set():
             try:
-                if pressed.is_set():
-                    self.report("PHYSICAL_SOS", {"held_ms": 2000})
-                    pressed.clear()
+                now = time.monotonic()
+                if button.value() == self.sos_active:
+                    if held_since is None:
+                        held_since = now
+                    elif not fired and now - held_since >= self.sos_hold:
+                        self.report("PHYSICAL_SOS", {"held_ms": int((now - held_since) * 1000)})
+                        fired = True
+                else:
+                    held_since = None
+                    fired = False
                 self.safety.tick()
             except Exception as exc:
                 print("告警状态处理失败", type(exc).__name__, flush=True)
-            self.stop.wait(0.2)
+            self.stop.wait(0.05)
 
     def _motion(self):
         while not self.stop.is_set():
